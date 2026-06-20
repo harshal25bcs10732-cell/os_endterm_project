@@ -100,7 +100,7 @@ public class Main {
 
         while (true) {
             System.setOut(originalOut); // Always reset stdout at the start of loop
-            System.print("$ ");
+            System.out.print("$ "); // Fixed: added .out
 
             if (!scanner.hasNextLine()) {
                 break; 
