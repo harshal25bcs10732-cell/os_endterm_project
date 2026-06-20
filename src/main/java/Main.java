@@ -18,8 +18,24 @@ public class Main {
                 continue;
             }
 
-            // For now, treat every command as invalid
-            String command = input.trim().split("\\s+")[0];
+            String trimmed = input.trim();
+            String[] parts = trimmed.split("\\s+");
+            String command = parts[0];
+
+            if (command.equals("exit")) {
+                int exitCode = 0;
+                if (parts.length > 1) {
+                    try {
+                        exitCode = Integer.parseInt(parts[1]);
+                    } catch (NumberFormatException e) {
+                        exitCode = 0;
+                    }
+                }
+                scanner.close();
+                System.exit(exitCode);
+            }
+
+            // For now, treat every other command as invalid
             System.out.println(command + ": command not found");
         }
     }
