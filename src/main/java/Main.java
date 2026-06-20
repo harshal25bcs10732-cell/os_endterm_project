@@ -9,6 +9,24 @@ import java.util.Scanner;
 public class Main {
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd", "jobs");
     private static int jobCounter = 0;
+    
+    // Store active background jobs tracking context
+    private static final List<Job> activeJobs = new ArrayList<>();
+
+    // Job class to encapsulate running tasks
+    private static class Job {
+        int id;
+        long pid;
+        String command;
+        String status;
+
+        public Job(int id, long pid, String command) {
+            this.id = id;
+            this.pid = pid;
+            this.command = command;
+            this.status = "Running";
+        }
+    }
 
     private static String findExecutable(String command) {
         String pathEnv = System.getenv("PATH");
@@ -114,6 +132,9 @@ public class Main {
             if (input.trim().isEmpty()) {
                 continue;
             }
+
+            // Save the raw clean command string representation before parsing tokens or removing operations
+            String rawCommandString = input.trim();
 
             List<String> tokenList = tokenize(input);
             if (tokenList.isEmpty()) {
@@ -275,7 +296,13 @@ public class Main {
                 continue;
             }
 
+            // --- REALIZED BUILTIN: jobs ---
             if (command.equals("jobs")) {
+                for (Job job : activeJobs) {
+                    // %-24s pads the status string left-aligned to exactly 24 characters
+                    String statusPadded = String.format("%-24s", job.status);
+                    System.out.println("[" + job.id + "]+  " + statusPadded + job.command);
+                }
                 closeRedirectedStreams(originalOut, originalErr);
                 continue;
             }
@@ -287,7 +314,6 @@ public class Main {
                     ProcessBuilder pb = new ProcessBuilder(parts);
                     pb.directory(new File(currentDir));
                     
-                    // Route stdout (Always fallback to INHERIT so terminal tracking stands firm)
                     if (stdoutRedirectFile != null) {
                         File file = new File(stdoutRedirectFile);
                         File parent = file.getParentFile();
@@ -302,7 +328,6 @@ public class Main {
                         pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     }
 
-                    // Route stderr
                     if (stderrRedirectFile != null) {
                         File file = new File(stderrRedirectFile);
                         File parent = file.getParentFile();
@@ -323,6 +348,9 @@ public class Main {
                         jobCounter++;
                         long pid = process.pid();
                         System.out.println("[" + jobCounter + "] " + pid);
+                        
+                        // Register background task tracking information to table
+                        activeJobs.add(new Job(jobCounter, pid, rawCommandString));
                     } else {
                         process.waitFor();
                     }
