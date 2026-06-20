@@ -8,8 +8,6 @@ import java.util.Scanner;
 
 public class Main {
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd", "jobs");
-    
-    // Track background job numbers sequentially
     private static int jobCounter = 0;
 
     private static String findExecutable(String command) {
@@ -126,7 +124,7 @@ public class Main {
             boolean isBackground = false;
             if (tokenList.get(tokenList.size() - 1).equals("&")) {
                 isBackground = true;
-                tokenList.remove(tokenList.size() - 1); // Extract and omit trailing context ampersand
+                tokenList.remove(tokenList.size() - 1); 
             }
 
             if (tokenList.isEmpty()) {
@@ -289,7 +287,7 @@ public class Main {
                     ProcessBuilder pb = new ProcessBuilder(parts);
                     pb.directory(new File(currentDir));
                     
-                    // Route stdout
+                    // Route stdout (Always fallback to INHERIT so terminal tracking stands firm)
                     if (stdoutRedirectFile != null) {
                         File file = new File(stdoutRedirectFile);
                         File parent = file.getParentFile();
@@ -323,11 +321,9 @@ public class Main {
                     
                     if (isBackground) {
                         jobCounter++;
-                        // Access runtime Process ID via native Java long mechanism
                         long pid = process.pid();
                         System.out.println("[" + jobCounter + "] " + pid);
                     } else {
-                        // Foreground job blocks execution sequentially
                         process.waitFor();
                     }
                 } catch (Exception e) {
