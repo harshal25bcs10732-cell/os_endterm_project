@@ -17,7 +17,7 @@ public class Main {
         long pid;
         String command;
         String status;
-        Process process; // Store reference to track lifecycle live metrics
+        Process process;
 
         public Job(int id, long pid, String command, Process process) {
             this.id = id;
@@ -25,6 +25,44 @@ public class Main {
             this.command = command;
             this.status = "Running";
             this.process = process;
+        }
+    }
+
+    // Centered helper logic to check, print, and reap completed background tasks
+    private static void reapCompletedJobs() {
+        int totalJobs = activeJobs.size();
+        Iterator<Job> iterator = activeJobs.iterator();
+        int index = 0;
+
+        while (iterator.hasNext()) {
+            Job job = iterator.next();
+            
+            // Check if a running background process has exited
+            if (job.status.equals("Running") && !job.process.isAlive()) {
+                job.status = "Done";
+                if (job.command.endsWith(" &")) {
+                    job.command = job.command.substring(0, job.command.length() - 2);
+                }
+            }
+
+            // Recalculate markers relative to the snapshot of jobs at entry
+            char marker = ' ';
+            if (index == totalJobs - 1) {
+                marker = '+';
+            } else if (index == totalJobs - 2) {
+                marker = '-';
+            }
+
+            // If it just flipped to Done, print it now and strip it from the active list
+            if (job.status.equals("Done")) {
+                String statusPadded = String.format("%-24s", job.status);
+                System.out.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
+                iterator.remove();
+                // Adjust snapshots for subsequent entries in the same loop execution pass
+                totalJobs--; 
+                index--;
+            }
+            index++;
         }
     }
 
@@ -119,6 +157,12 @@ public class Main {
         PrintStream originalErr = System.err;
 
         while (true) {
+            System.setOut(originalOut);
+            System.setErr(originalErr);
+            
+            // POINT 1: Asynchronous automatic reaping engine evaluated right before next prompt execution
+            reapCompletedJobs();
+            
             System.setOut(originalOut);
             System.setErr(originalErr);
             System.out.print("$ ");
@@ -295,39 +339,23 @@ public class Main {
                 continue;
             }
 
-            // --- REAPING BUILTIN: jobs ---
+            // --- POINT 2: jobs builtin implementation ---
             if (command.equals("jobs")) {
+                // Reap any completed jobs first so they exit with "Done" status lines
+                reapCompletedJobs();
+                
+                // Print all remaining active jobs that are still "Running"
                 int totalJobs = activeJobs.size();
-                Iterator<Job> iterator = activeJobs.iterator();
-                int index = 0;
-
-                while (iterator.hasNext()) {
-                    Job job = iterator.next();
-                    
-                    // Check if process has stopped running asynchronously
-                    if (job.status.equals("Running") && !job.process.isAlive()) {
-                        job.status = "Done";
-                        // Strip trailing background operator for rendered text alignment
-                        if (job.command.endsWith(" &")) {
-                            job.command = job.command.substring(0, job.command.length() - 2);
-                        }
-                    }
-
+                for (int i = 0; i < totalJobs; i++) {
+                    Job job = activeJobs.get(i);
                     char marker = ' ';
-                    if (index == totalJobs - 1) {
+                    if (i == totalJobs - 1) {
                         marker = '+';
-                    } else if (index == totalJobs - 2) {
+                    } else if (i == totalJobs - 2) {
                         marker = '-';
                     }
-                    
                     String statusPadded = String.format("%-24s", job.status);
                     System.out.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
-                    
-                    // If marked as done, clear the entry from consecutive tables
-                    if (job.status.equals("Done")) {
-                        iterator.remove();
-                    }
-                    index++;
                 }
                 closeRedirectedStreams(originalOut, originalErr);
                 continue;
@@ -374,7 +402,6 @@ public class Main {
                         jobCounter++;
                         long pid = process.pid();
                         System.out.println("[" + jobCounter + "] " + pid);
-                        // Save process handle reference to verify lifecycle events later
                         activeJobs.add(new Job(jobCounter, pid, rawCommandString, process));
                     } else {
                         process.waitFor();
