@@ -13,6 +13,7 @@ import java.util.Scanner;
 public class Main {
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd", "jobs");
     private static final List<Job> activeJobs = new ArrayList<>();
+    private static String currentDir = System.getProperty("user.dir"); // Moved to static scope
 
     private static class Job {
         int id;
@@ -196,8 +197,7 @@ public class Main {
         boolean isStderrAppend = false;
     }
 
-    // Isolated executor execution logic for Built-in commands to support dynamic stream targets
-    private static void executeBuiltin(String command, String[] parts, String currentDir) {
+    private static void executeBuiltin(String command, String[] parts) {
         if (command.equals("echo")) {
             StringBuilder sb = new StringBuilder();
             for (int i = 1; i < parts.length; i++) {
@@ -217,6 +217,28 @@ public class Main {
             }
         } else if (command.equals("pwd")) {
             System.out.println(currentDir);
+        } else if (command.equals("cd")) {
+            if (parts.length > 1) {
+                String target = parts[1];
+                if (target.equals("~")) {
+                    String home = System.getenv("HOME");
+                    target = (home != null) ? home : target;
+                } else if (target.startsWith("~/")) {
+                    String home = System.getenv("HOME");
+                    if (home != null) target = home + target.substring(1);
+                }
+
+                File dir = target.startsWith("/") ? new File(target) : new File(currentDir, target);
+                if (dir.isDirectory()) {
+                    try {
+                        currentDir = dir.getCanonicalPath();
+                    } catch (Exception e) {
+                        System.err.println("cd: " + parts[1] + ": " + e.getMessage());
+                    }
+                } else {
+                    System.err.println("cd: " + parts[1] + ": No such file or directory");
+                }
+            }
         } else if (command.equals("jobs")) {
             updateJobStatuses();
             renderAndReapJobs(false);
@@ -225,7 +247,6 @@ public class Main {
 
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
-        String currentDir = System.getProperty("user.dir");
 
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
@@ -256,7 +277,7 @@ public class Main {
             }
             if (tokenList.isEmpty()) continue;
 
-            // --- PIPELINE ENHANCEMENTS ENGINE ---
+            // --- PIPELINE HANDLER ---
             int pipeIndex = tokenList.indexOf("|");
             if (pipeIndex != -1) {
                 List<String> firstCmdTokens = tokenList.subList(0, pipeIndex);
@@ -271,7 +292,6 @@ public class Main {
                 boolean isCmd1Builtin = BUILTINS.contains(cmd1);
                 boolean isCmd2Builtin = BUILTINS.contains(cmd2);
 
-                // Scenario A: Both commands are external binaries (Use native OS stream pipeline routing)
                 if (!isCmd1Builtin && !isCmd2Builtin) {
                     try {
                         ProcessBuilder pb1 = new ProcessBuilder(firstRedir.cleanTokens).directory(new File(currentDir));
@@ -295,13 +315,12 @@ public class Main {
                         System.err.println("Pipeline error: " + e.getMessage());
                     }
                 } 
-                // Scenario B: Stage 1 is a Builtin (e.g., echo apple | wc)
                 else if (isCmd1Builtin && !isCmd2Builtin) {
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     PrintStream tempOut = new PrintStream(baos);
                     System.setOut(tempOut);
 
-                    executeBuiltin(cmd1, firstRedir.cleanTokens.toArray(new String[0]), currentDir);
+                    executeBuiltin(cmd1, firstRedir.cleanTokens.toArray(new String[0]));
                     System.setOut(originalOut);
 
                     try {
@@ -322,28 +341,25 @@ public class Main {
                         System.err.println("Pipeline error: " + e.getMessage());
                     }
                 } 
-                // Scenario C: Stage 2 is a Builtin (e.g., ls | type exit)
                 else if (!isCmd1Builtin && isCmd2Builtin) {
                     try {
                         ProcessBuilder pb1 = new ProcessBuilder(firstRedir.cleanTokens).directory(new File(currentDir));
                         pb1.redirectOutput(ProcessBuilder.Redirect.PIPE);
                         Process p1 = pb1.start();
 
-                        // Intercept stage 1 bytes directly from the channel
                         byte[] inputBytes;
                         try (InputStream is = p1.getInputStream()) {
                             inputBytes = is.readAllBytes();
                         }
                         p1.waitFor();
 
-                        // Suppress or mock system input stream data context for the execution loop duration
                         System.setIn(new ByteArrayInputStream(inputBytes));
                         if (secondRedir.stdoutRedirectFile != null) {
                             File file = new File(secondRedir.stdoutRedirectFile);
                             System.setOut(new PrintStream(new FileOutputStream(file, secondRedir.isStdoutAppend)));
                         }
 
-                        executeBuiltin(cmd2, secondRedir.cleanTokens.toArray(new String[0]), currentDir);
+                        executeBuiltin(cmd2, secondRedir.cleanTokens.toArray(new String[0]));
                     } catch (Exception e) {
                         System.err.println("Pipeline error: " + e.getMessage());
                     } finally {
@@ -351,22 +367,21 @@ public class Main {
                         System.setIn(originalIn);
                     }
                 }
-                // Scenario D: Both Stage 1 and Stage 2 are builtins (e.g., echo hello | type cd)
                 else {
                     ByteArrayOutputStream baos = new ByteArrayOutputStream();
                     System.setOut(new PrintStream(baos));
-                    executeBuiltin(cmd1, firstRedir.cleanTokens.toArray(new String[0]), currentDir);
+                    executeBuiltin(cmd1, firstRedir.cleanTokens.toArray(new String[0]));
                     
                     System.setOut(originalOut);
                     System.setIn(new ByteArrayInputStream(baos.toByteArray()));
-                    executeBuiltin(cmd2, secondRedir.cleanTokens.toArray(new String[0]), currentDir);
+                    executeBuiltin(cmd2, secondRedir.cleanTokens.toArray(new String[0]));
                     
                     System.setIn(originalIn);
                 }
                 continue;
             }
 
-            // --- STANDARD COMMAND FLOW ---
+            // --- STANDARD COMMAND HANDLER ---
             RedirectionInfo redir = parseRedirections(tokenList);
             String[] parts = redir.cleanTokens.toArray(new String[0]);
             String command = parts[0];
@@ -392,7 +407,7 @@ public class Main {
             }
 
             if (BUILTINS.contains(command)) {
-                executeBuiltin(command, parts, currentDir);
+                executeBuiltin(command, parts);
                 closeRedirectedStreams(originalOut, originalErr);
                 continue;
             }
