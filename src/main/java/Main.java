@@ -1,9 +1,25 @@
+import java.io.File;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Scanner;
 
 public class Main {
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type");
+
+    private static String findExecutable(String command) {
+        String pathEnv = System.getenv("PATH");
+        if (pathEnv == null) {
+            return null;
+        }
+        String[] dirs = pathEnv.split(File.pathSeparator);
+        for (String dir : dirs) {
+            File file = new File(dir, command);
+            if (file.isFile() && file.canExecute()) {
+                return file.getPath();
+            }
+        }
+        return null;
+    }
 
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
@@ -57,7 +73,12 @@ public class Main {
                     if (BUILTINS.contains(target)) {
                         System.out.println(target + " is a shell builtin");
                     } else {
-                        System.out.println(target + ": not found");
+                        String fullPath = findExecutable(target);
+                        if (fullPath != null) {
+                            System.out.println(target + " is " + fullPath);
+                        } else {
+                            System.out.println(target + ": not found");
+                        }
                     }
                 }
                 continue;
