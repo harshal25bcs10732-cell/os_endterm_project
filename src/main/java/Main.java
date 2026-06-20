@@ -84,6 +84,20 @@ public class Main {
                 continue;
             }
 
+            // Not a builtin -- check if it's an executable in PATH
+            String fullPath = findExecutable(command);
+            if (fullPath != null) {
+                try {
+                    ProcessBuilder pb = new ProcessBuilder(parts);
+                    pb.inheritIO();
+                    Process process = pb.start();
+                    process.waitFor();
+                } catch (Exception e) {
+                    System.out.println(command + ": command not found");
+                }
+                continue;
+            }
+
             // For now, treat every other command as invalid
             System.out.println(command + ": command not found");
         }
