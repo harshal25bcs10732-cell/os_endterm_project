@@ -7,7 +7,8 @@ import java.util.List;
 import java.util.Scanner;
 
 public class Main {
-    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd");
+    // Added "jobs" to the BUILTINS list
+    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd", "jobs");
 
     private static String findExecutable(String command) {
         String pathEnv = System.getenv("PATH");
@@ -159,7 +160,6 @@ public class Main {
                 }
             }
 
-            // Isolate execution parameters from redirection elements
             List<String> cmdTokens = new ArrayList<>(tokenList);
             if (redirectIndex != -1) {
                 cmdTokens.remove(redirectIndex + 1);
@@ -264,6 +264,12 @@ public class Main {
                 continue;
             }
 
+            // Empty implementation of the jobs builtin
+            if (command.equals("jobs")) {
+                closeRedirectedStreams(originalOut, originalErr);
+                continue;
+            }
+
             // Not a builtin -- check if it's an executable in PATH
             String fullPath = findExecutable(command);
             if (fullPath != null) {
@@ -271,7 +277,6 @@ public class Main {
                     ProcessBuilder pb = new ProcessBuilder(parts);
                     pb.directory(new File(currentDir));
                     
-                    // Route stdout
                     if (stdoutRedirectFile != null) {
                         File file = new File(stdoutRedirectFile);
                         File parent = file.getParentFile();
@@ -286,7 +291,6 @@ public class Main {
                         pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     }
 
-                    // Route stderr
                     if (stderrRedirectFile != null) {
                         File file = new File(stderrRedirectFile);
                         File parent = file.getParentFile();
