@@ -9,11 +9,8 @@ import java.util.Scanner;
 public class Main {
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd", "jobs");
     private static int jobCounter = 0;
-    
-    // Store active background jobs tracking context
     private static final List<Job> activeJobs = new ArrayList<>();
 
-    // Job class to encapsulate running tasks
     private static class Job {
         int id;
         long pid;
@@ -133,7 +130,6 @@ public class Main {
                 continue;
             }
 
-            // Save the raw clean command string representation before parsing tokens or removing operations
             String rawCommandString = input.trim();
 
             List<String> tokenList = tokenize(input);
@@ -296,12 +292,21 @@ public class Main {
                 continue;
             }
 
-            // --- REALIZED BUILTIN: jobs ---
+            // --- EXTENDED BUILTIN: jobs ---
             if (command.equals("jobs")) {
-                for (Job job : activeJobs) {
-                    // %-24s pads the status string left-aligned to exactly 24 characters
+                int totalJobs = activeJobs.size();
+                for (int i = 0; i < totalJobs; i++) {
+                    Job job = activeJobs.get(i);
+                    char marker = ' ';
+                    
+                    if (i == totalJobs - 1) {
+                        marker = '+'; // Most recent
+                    } else if (i == totalJobs - 2) {
+                        marker = '-'; // Second most recent
+                    }
+                    
                     String statusPadded = String.format("%-24s", job.status);
-                    System.out.println("[" + job.id + "]+  " + statusPadded + job.command);
+                    System.out.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
                 }
                 closeRedirectedStreams(originalOut, originalErr);
                 continue;
@@ -348,8 +353,6 @@ public class Main {
                         jobCounter++;
                         long pid = process.pid();
                         System.out.println("[" + jobCounter + "] " + pid);
-                        
-                        // Register background task tracking information to table
                         activeJobs.add(new Job(jobCounter, pid, rawCommandString));
                     } else {
                         process.waitFor();
