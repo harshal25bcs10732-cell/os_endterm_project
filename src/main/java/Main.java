@@ -1,4 +1,5 @@
 import java.io.File;
+import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -22,21 +23,6 @@ public class Main {
         return null;
     }
 
-    /**
-     * Splits a command line into tokens, honoring quote and escape semantics:
-     * - Whitespace outside quotes separates tokens (consecutive whitespace collapses).
-     * - Inside single quotes, every character (including whitespace) is literal.
-     * - Inside double quotes, only \" and \\ are recognized escapes (a backslash
-     *   before any other character, e.g. \n or \$, is kept literally as-is;
-     *   \$, \`, and \<newline> escapes are deferred to a later stage).
-     * - Single quotes have no special meaning inside double quotes, and vice versa.
-     * - Outside quotes, a backslash escapes the very next character: that
-     *   character is taken literally (even if it's a space, quote, or another
-     *   backslash) and the backslash itself is dropped from the output.
-     * - Adjacent quoted/unquoted segments with no whitespace between them
-     *   concatenate into a single token (handled naturally by only flushing
-     *   the current token on whitespace, not after each quoted segment).
-     */
     private static List<String> tokenize(String input) {
         List<String> tokens = new ArrayList<>();
         StringBuilder current = new StringBuilder();
@@ -56,29 +42,27 @@ public class Main {
                 i++;
             } else if (c == '\'') {
                 inToken = true;
-                i++; // skip opening quote
+                i++; 
                 while (i < n && input.charAt(i) != '\'') {
                     current.append(input.charAt(i));
                     i++;
                 }
-                i++; // skip closing quote
+                i++; 
             } else if (c == '"') {
                 inToken = true;
-                i++; // skip opening quote
+                i++; 
                 while (i < n && input.charAt(i) != '"') {
                     char dc = input.charAt(i);
                     if (dc == '\\' && i + 1 < n
                             && (input.charAt(i + 1) == '"' || input.charAt(i + 1) == '\\')) {
-                        // Only \" and \\ are special inside double quotes (for now).
                         current.append(input.charAt(i + 1));
                         i += 2;
                     } else {
-                        // Backslash before any other character is literal here.
                         current.append(dc);
                         i++;
                     }
                 }
-                i++; // skip closing quote
+                i++; 
             } else {
                 inToken = true;
                 while (i < n) {
@@ -87,7 +71,7 @@ public class Main {
                         break;
                     }
                     if (ch == '\\') {
-                        i++; // skip the backslash itself
+                        i++; 
                         if (i < n) {
                             current.append(input.charAt(i));
                             i++;
@@ -111,16 +95,19 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
         String currentDir = System.getProperty("user.dir");
 
+        // Save original system streams
+        PrintStream originalOut = System.out;
+
         while (true) {
-            System.out.print("$ ");
+            System.setOut(originalOut); // Always reset stdout at the start of loop
+            System.print("$ ");
 
             if (!scanner.hasNextLine()) {
-                break; // EOF (e.g. input stream closed)
+                break; 
             }
 
             String input = scanner.nextLine();
 
-            // Skip empty input lines, just reprint the prompt
             if (input.trim().isEmpty()) {
                 continue;
             }
@@ -129,9 +116,46 @@ public class Main {
             if (tokenList.isEmpty()) {
                 continue;
             }
-            String[] parts = tokenList.toArray(new String[0]);
+
+            // --- REDIRECTION LOGIC ---
+            String redirectFile = null;
+            int redirectIndex = -1;
+
+            for (int i = 0; i < tokenList.size(); i++) {
+                String token = tokenList.get(i);
+                if (token.equals(">") || token.equals("1>")) {
+                    if (i + 1 < tokenList.size()) {
+                        redirectFile = tokenList.get(i + 1);
+                        redirectIndex = i;
+                        break; // Stop at first valid redirection operator
+                    }
+                }
+            }
+
+            // If redirection is found, separate the command arguments from the target path
+            List<String> cmdTokens = new ArrayList<>(tokenList);
+            if (redirectIndex != -1) {
+                // Remove the redirection file and operator from execution array
+                cmdTokens.remove(redirectIndex + 1);
+                cmdTokens.remove(redirectIndex);
+            }
+
+            String[] parts = cmdTokens.toArray(new String[0]);
             String command = parts[0];
 
+            // If a builtin is being redirected, temporarily point System.out to the target file
+            if (redirectFile != null && BUILTINS.contains(command)) {
+                File file = new File(redirectFile);
+                // Ensure parent directories exist
+                File parent = file.getParentFile();
+                if (parent != null) {
+                    parent.mkdirs();
+                }
+                PrintStream fileOut = new PrintStream(file);
+                System.setOut(fileOut);
+            }
+
+            // --- COMMAND ROUTING ---
             if (command.equals("exit")) {
                 int exitCode = 0;
                 if (parts.length > 1) {
@@ -154,6 +178,7 @@ public class Main {
                     sb.append(parts[i]);
                 }
                 System.out.println(sb.toString());
+                closeRedirectedStream(originalOut);
                 continue;
             }
 
@@ -171,11 +196,13 @@ public class Main {
                         }
                     }
                 }
+                closeRedirectedStream(originalOut);
                 continue;
             }
 
             if (command.equals("pwd")) {
                 System.out.println(currentDir);
+                closeRedirectedStream(originalOut);
                 continue;
             }
 
@@ -205,6 +232,7 @@ public class Main {
                         System.out.println("cd: " + parts[1] + ": No such file or directory");
                     }
                 }
+                closeRedirectedStream(originalOut);
                 continue;
             }
 
@@ -214,17 +242,39 @@ public class Main {
                 try {
                     ProcessBuilder pb = new ProcessBuilder(parts);
                     pb.directory(new File(currentDir));
-                    pb.inheritIO();
+                    
+                    if (redirectFile != null) {
+                        File file = new File(redirectFile);
+                        File parent = file.getParentFile();
+                        if (parent != null) {
+                            parent.mkdirs();
+                        }
+                        // Redirect stdout to file, but inherit stderr (print directly to terminal)
+                        pb.redirectOutput(file);
+                        pb.redirectError(ProcessBuilder.Redirect.INHERIT);
+                    } else {
+                        pb.inheritIO();
+                    }
+
                     Process process = pb.start();
                     process.waitFor();
                 } catch (Exception e) {
-                    System.out.println(command + ": command not found");
+                    System.err.println(command + ": command not found");
                 }
+                closeRedirectedStream(originalOut);
                 continue;
             }
 
             // For now, treat every other command as invalid
-            System.out.println(command + ": command not found");
+            System.err.println(command + ": command not found");
+            closeRedirectedStream(originalOut);
+        }
+    }
+
+    private static void closeRedirectedStream(PrintStream originalOut) {
+        if (System.out != originalOut) {
+            System.out.close();
+            System.setOut(originalOut);
         }
     }
 }
