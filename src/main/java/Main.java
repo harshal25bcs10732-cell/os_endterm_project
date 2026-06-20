@@ -23,9 +23,12 @@ public class Main {
     }
 
     /**
-     * Splits a command line into tokens, honoring single-quote semantics:
+     * Splits a command line into tokens, honoring quote semantics:
      * - Whitespace outside quotes separates tokens (consecutive whitespace collapses).
      * - Inside single quotes, every character (including whitespace) is literal.
+     * - Inside double quotes, every character is currently treated literally too
+     *   (later stages will make $ and \ special inside double quotes).
+     * - Single quotes have no special meaning inside double quotes, and vice versa.
      * - Adjacent quoted/unquoted segments with no whitespace between them
      *   concatenate into a single token (handled naturally by only flushing
      *   the current token on whitespace, not after each quoted segment).
@@ -55,9 +58,18 @@ public class Main {
                     i++;
                 }
                 i++; // skip closing quote
+            } else if (c == '"') {
+                inToken = true;
+                i++; // skip opening quote
+                while (i < n && input.charAt(i) != '"') {
+                    current.append(input.charAt(i));
+                    i++;
+                }
+                i++; // skip closing quote
             } else {
                 inToken = true;
-                while (i < n && !Character.isWhitespace(input.charAt(i)) && input.charAt(i) != '\'') {
+                while (i < n && !Character.isWhitespace(input.charAt(i))
+                        && input.charAt(i) != '\'' && input.charAt(i) != '"') {
                     current.append(input.charAt(i));
                     i++;
                 }
