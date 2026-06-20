@@ -28,24 +28,28 @@ public class Main {
         }
     }
 
-    // Centered helper logic to check, print, and reap completed background tasks
-    private static void reapCompletedJobs() {
-        int totalJobs = activeJobs.size();
-        Iterator<Job> iterator = activeJobs.iterator();
-        int index = 0;
-
-        while (iterator.hasNext()) {
-            Job job = iterator.next();
-            
-            // Check if a running background process has exited
+    // Phase 1: Only check and update process status flags non-blockingly
+    private static void updateJobStatuses() {
+        for (Job job : activeJobs) {
             if (job.status.equals("Running") && !job.process.isAlive()) {
                 job.status = "Done";
                 if (job.command.endsWith(" &")) {
                     job.command = job.command.substring(0, job.command.length() - 2);
                 }
             }
+        }
+    }
 
-            // Recalculate markers relative to the snapshot of jobs at entry
+    // Phase 2: Render all jobs sequentially in order, then clear out the "Done" entries
+    private static void renderAndReapJobs(boolean onlyPrintDone) {
+        int totalJobs = activeJobs.size();
+        Iterator<Job> iterator = activeJobs.iterator();
+        int index = 0;
+
+        while (iterator.hasNext()) {
+            Job job = iterator.next();
+
+            // Calculate current relative markers based on total snapshot
             char marker = ' ';
             if (index == totalJobs - 1) {
                 marker = '+';
@@ -53,13 +57,17 @@ public class Main {
                 marker = '-';
             }
 
-            // If it just flipped to Done, print it now and strip it from the active list
-            if (job.status.equals("Done")) {
+            boolean isDone = job.status.equals("Done");
+
+            // Automatic reaping before prompt only prints finished tasks
+            if (!onlyPrintDone || isDone) {
                 String statusPadded = String.format("%-24s", job.status);
                 System.out.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
+            }
+
+            if (isDone) {
                 iterator.remove();
-                // Adjust snapshots for subsequent entries in the same loop execution pass
-                totalJobs--; 
+                totalJobs--;
                 index--;
             }
             index++;
@@ -160,8 +168,9 @@ public class Main {
             System.setOut(originalOut);
             System.setErr(originalErr);
             
-            // POINT 1: Asynchronous automatic reaping engine evaluated right before next prompt execution
-            reapCompletedJobs();
+            // Reaping engine execution point 1: Automatic check before prompt
+            updateJobStatuses();
+            renderAndReapJobs(true); 
             
             System.setOut(originalOut);
             System.setErr(originalErr);
@@ -184,7 +193,6 @@ public class Main {
                 continue;
             }
 
-            // --- DETECT BACKGROUND TOKEN & ---
             boolean isBackground = false;
             if (tokenList.get(tokenList.size() - 1).equals("&")) {
                 isBackground = true;
@@ -339,24 +347,10 @@ public class Main {
                 continue;
             }
 
-            // --- POINT 2: jobs builtin implementation ---
+            // --- Reaping engine execution point 2: jobs builtin ---
             if (command.equals("jobs")) {
-                // Reap any completed jobs first so they exit with "Done" status lines
-                reapCompletedJobs();
-                
-                // Print all remaining active jobs that are still "Running"
-                int totalJobs = activeJobs.size();
-                for (int i = 0; i < totalJobs; i++) {
-                    Job job = activeJobs.get(i);
-                    char marker = ' ';
-                    if (i == totalJobs - 1) {
-                        marker = '+';
-                    } else if (i == totalJobs - 2) {
-                        marker = '-';
-                    }
-                    String statusPadded = String.format("%-24s", job.status);
-                    System.out.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
-                }
+                updateJobStatuses();
+                renderAndReapJobs(false); // false prints ALL jobs sequentially
                 closeRedirectedStreams(originalOut, originalErr);
                 continue;
             }
