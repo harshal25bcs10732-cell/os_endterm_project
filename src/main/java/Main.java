@@ -278,7 +278,7 @@ public class Main {
             }
             if (tokenList.isEmpty()) continue;
 
-            // --- MULTI-STAGE PIPELINE ENGINE ---
+            // --- PIPELINE ENGINE ---
             if (tokenList.contains("|")) {
                 List<List<String>> stages = new ArrayList<>();
                 List<String> currentStage = new ArrayList<>();
@@ -293,66 +293,27 @@ public class Main {
                 }
                 stages.add(currentStage);
 
+                // Quick Optimization Scan: Check if all stages are external
+                boolean pureExternalPipeline = true;
+                for (List<String> stage : stages) {
+                    if (!stage.isEmpty() && BUILTINS.contains(stage.get(0))) {
+                        pureExternalPipeline = false;
+                        break;
+                    }
+                }
+
                 try {
-                    InputStream currentIn = null;
-                    List<Process> activePipelineProcesses = new ArrayList<>();
+                    if (pureExternalPipeline) {
+                        // Direct OS Engine Pipeline Handshake (Allows streaming tail -f to work continuously)
+                        List<ProcessBuilder> builders = new ArrayList<>();
+                        RedirectionInfo finalRedir = null;
 
-                    for (int i = 0; i < stages.size(); i++) {
-                        List<String> stageTokens = stages.get(i);
-                        RedirectionInfo redir = parseRedirections(stageTokens);
-                        
-                        if (redir.cleanTokens.isEmpty()) continue;
-                        String command = redir.cleanTokens.get(0);
-                        boolean isBuiltin = BUILTINS.contains(command);
-                        boolean isLastStage = (i == stages.size() - 1);
-
-                        if (isBuiltin) {
-                            // Intercept output stream using byte buffer array for builtins
-                            ByteArrayOutputStream stageOut = new ByteArrayOutputStream();
-                            PrintStream tempOut = new PrintStream(stageOut);
-                            System.setOut(tempOut);
-
-                            // Setup input context data channel for current builtin stage
-                            if (currentIn != null) {
-                                System.setIn(currentIn);
-                            } else {
-                                System.setIn(originalIn);
-                            }
-
-                            executeBuiltin(command, redir.cleanTokens.toArray(new String[0]));
-                            
-                            // Restore basic execution streams
-                            System.setOut(originalOut);
-                            System.setIn(originalIn);
-
-                            byte[] producedBytes = stageOut.toByteArray();
-                            
-                            if (isLastStage) {
-                                if (redir.stdoutRedirectFile != null) {
-                                    File file = new File(redir.stdoutRedirectFile);
-                                    if (file.getParentFile() != null) file.getParentFile().mkdirs();
-                                    try (FileOutputStream fos = new FileOutputStream(file, redir.isStdoutAppend)) {
-                                        fos.write(producedBytes);
-                                    }
-                                } else {
-                                    originalOut.write(producedBytes);
-                                    originalOut.flush();
-                                }
-                                currentIn = null;
-                            } else {
-                                currentIn = new ByteArrayInputStream(producedBytes);
-                            }
-                        } else {
-                            // Process Builder execution channel for external binaries
+                        for (int i = 0; i < stages.size(); i++) {
+                            RedirectionInfo redir = parseRedirections(stages.get(i));
                             ProcessBuilder pb = new ProcessBuilder(redir.cleanTokens).directory(new File(currentDir));
                             
-                            if (currentIn != null) {
-                                pb.redirectInput(ProcessBuilder.Redirect.PIPE);
-                            } else {
-                                pb.redirectInput(ProcessBuilder.Redirect.INHERIT);
-                            }
-
-                            if (isLastStage) {
+                            if (i == stages.size() - 1) {
+                                finalRedir = redir;
                                 if (redir.stdoutRedirectFile != null) {
                                     File file = new File(redir.stdoutRedirectFile);
                                     if (file.getParentFile() != null) file.getParentFile().mkdirs();
@@ -360,55 +321,102 @@ public class Main {
                                 } else {
                                     pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                                 }
-                            } else {
-                                pb.redirectOutput(ProcessBuilder.Redirect.PIPE);
                             }
-
                             if (redir.stderrRedirectFile != null) {
                                 File file = new File(redir.stderrRedirectFile);
                                 if (file.getParentFile() != null) file.getParentFile().mkdirs();
                                 pb.redirectError(redir.isStderrAppend ? ProcessBuilder.Redirect.appendTo(file) : ProcessBuilder.Redirect.to(file));
-                            } else {
+                            } else if (i == stages.size() - 1) {
                                 pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                             }
+                            builders.add(pb);
+                        }
 
-                            Process p = pb.start();
-                            activePipelineProcesses.add(p);
-
-                            // Pipe standard input variables down into child thread buffer channel
-                            if (currentIn != null) {
-                                try (OutputStream os = p.getOutputStream()) {
-                                    currentIn.transferTo(os);
-                                    os.flush();
+                        List<Process> pipeline = ProcessBuilder.startPipeline(builders);
+                        if (!isBackground) {
+                            for (Process p : pipeline) p.waitFor();
+                        } else {
+                            Process finalProcess = pipeline.get(pipeline.size() - 1);
+                            int nextJobId = 1;
+                            if (!activeJobs.isEmpty()) {
+                                int highestId = 0;
+                                for (Job job : activeJobs) {
+                                    if (job.id > highestId) highestId = job.id;
                                 }
-                                currentIn.close();
+                                nextJobId = highestId + 1;
                             }
+                            System.out.println("[" + nextJobId + "] " + finalProcess.pid());
+                            activeJobs.add(new Job(nextJobId, finalProcess.pid(), rawCommandString, finalProcess));
+                        }
+                    } else {
+                        // Hybrid fallback pipeline engine with Thread workers to prevent pipe block lockouts
+                        InputStream currentIn = null;
+                        List<Process> activePipelineProcesses = new ArrayList<>();
 
-                            if (!isLastStage) {
-                                currentIn = p.getInputStream();
+                        for (int i = 0; i < stages.size(); i++) {
+                            List<String> stageTokens = stages.get(i);
+                            RedirectionInfo redir = parseRedirections(stageTokens);
+                            if (redir.cleanTokens.isEmpty()) continue;
+
+                            String command = redir.cleanTokens.get(0);
+                            boolean isBuiltin = BUILTINS.contains(command);
+                            boolean isLastStage = (i == stages.size() - 1);
+
+                            if (isBuiltin) {
+                                ByteArrayOutputStream stageOut = new ByteArrayOutputStream();
+                                PrintStream tempOut = new PrintStream(stageOut);
+                                System.setOut(tempOut);
+
+                                if (currentIn != null) System.setIn(currentIn);
+                                executeBuiltin(command, redir.cleanTokens.toArray(new String[0]));
+                                
+                                System.setOut(originalOut);
+                                System.setIn(originalIn);
+
+                                byte[] producedBytes = stageOut.toByteArray();
+                                if (isLastStage) {
+                                    if (redir.stdoutRedirectFile != null) {
+                                        File file = new File(redir.stdoutRedirectFile);
+                                        try (FileOutputStream fos = new FileOutputStream(file, redir.isStdoutAppend)) {
+                                            fos.write(producedBytes);
+                                        }
+                                    } else {
+                                        originalOut.write(producedBytes);
+                                        originalOut.flush();
+                                    }
+                                    currentIn = null;
+                                } else {
+                                    currentIn = new ByteArrayInputStream(producedBytes);
+                                }
                             } else {
-                                currentIn = null;
-                            }
-                        }
-                    }
+                                ProcessBuilder pb = new ProcessBuilder(redir.cleanTokens).directory(new File(currentDir));
+                                pb.redirectInput(currentIn != null ? ProcessBuilder.Redirect.PIPE : ProcessBuilder.Redirect.INHERIT);
+                                pb.redirectOutput(isLastStage ? (redir.stdoutRedirectFile != null ? ProcessBuilder.Redirect.to(new File(redir.stdoutRedirectFile)) : ProcessBuilder.Redirect.INHERIT) : ProcessBuilder.Redirect.PIPE);
+                                pb.redirectError(ProcessBuilder.Redirect.INHERIT);
 
-                    // Foreground workflow block barrier wait execution processing code logic
-                    if (!isBackground) {
-                        for (Process p : activePipelineProcesses) {
-                            p.waitFor();
-                        }
-                    } else if (!activePipelineProcesses.isEmpty()) {
-                        Process lastProcess = activePipelineProcesses.get(activePipelineProcesses.size() - 1);
-                        int nextJobId = 1;
-                        if (!activeJobs.isEmpty()) {
-                            int highestId = 0;
-                            for (Job job : activeJobs) {
-                                if (job.id > highestId) highestId = job.id;
+                                Process p = pb.start();
+                                activePipelineProcesses.add(p);
+
+                                if (currentIn != null) {
+                                    final InputStream sourceIn = currentIn;
+                                    final OutputStream targetOut = p.getOutputStream();
+                                    // Use asynchronous worker threads to pipe data dynamically without blocking
+                                    Thread.ofVirtual().start(() -> {
+                                        try {
+                                            sourceIn.transferTo(targetOut);
+                                            targetOut.flush();
+                                        } catch (Exception ignored) {} finally {
+                                            try { targetOut.close(); sourceIn.close(); } catch (Exception ignored) {}
+                                        }
+                                    });
+                                }
+                                currentIn = isLastStage ? null : p.getInputStream();
                             }
-                            nextJobId = highestId + 1;
                         }
-                        System.out.println("[" + nextJobId + "] " + lastProcess.pid());
-                        activeJobs.add(new Job(nextJobId, lastProcess.pid(), rawCommandString, lastProcess));
+
+                        if (!isBackground) {
+                            for (Process p : activePipelineProcesses) p.waitFor();
+                        }
                     }
                 } catch (Exception e) {
                     System.err.println("Pipeline execution failed: " + e.getMessage());
