@@ -3,6 +3,7 @@ import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Scanner;
 
@@ -16,12 +17,14 @@ public class Main {
         long pid;
         String command;
         String status;
+        Process process; // Store reference to track lifecycle live metrics
 
-        public Job(int id, long pid, String command) {
+        public Job(int id, long pid, String command, Process process) {
             this.id = id;
             this.pid = pid;
             this.command = command;
             this.status = "Running";
+            this.process = process;
         }
     }
 
@@ -292,21 +295,39 @@ public class Main {
                 continue;
             }
 
-            // --- EXTENDED BUILTIN: jobs ---
+            // --- REAPING BUILTIN: jobs ---
             if (command.equals("jobs")) {
                 int totalJobs = activeJobs.size();
-                for (int i = 0; i < totalJobs; i++) {
-                    Job job = activeJobs.get(i);
-                    char marker = ' ';
+                Iterator<Job> iterator = activeJobs.iterator();
+                int index = 0;
+
+                while (iterator.hasNext()) {
+                    Job job = iterator.next();
                     
-                    if (i == totalJobs - 1) {
-                        marker = '+'; // Most recent
-                    } else if (i == totalJobs - 2) {
-                        marker = '-'; // Second most recent
+                    // Check if process has stopped running asynchronously
+                    if (job.status.equals("Running") && !job.process.isAlive()) {
+                        job.status = "Done";
+                        // Strip trailing background operator for rendered text alignment
+                        if (job.command.endsWith(" &")) {
+                            job.command = job.command.substring(0, job.command.length() - 2);
+                        }
+                    }
+
+                    char marker = ' ';
+                    if (index == totalJobs - 1) {
+                        marker = '+';
+                    } else if (index == totalJobs - 2) {
+                        marker = '-';
                     }
                     
                     String statusPadded = String.format("%-24s", job.status);
                     System.out.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
+                    
+                    // If marked as done, clear the entry from consecutive tables
+                    if (job.status.equals("Done")) {
+                        iterator.remove();
+                    }
+                    index++;
                 }
                 closeRedirectedStreams(originalOut, originalErr);
                 continue;
@@ -353,7 +374,8 @@ public class Main {
                         jobCounter++;
                         long pid = process.pid();
                         System.out.println("[" + jobCounter + "] " + pid);
-                        activeJobs.add(new Job(jobCounter, pid, rawCommandString));
+                        // Save process handle reference to verify lifecycle events later
+                        activeJobs.add(new Job(jobCounter, pid, rawCommandString, process));
                     } else {
                         process.waitFor();
                     }
