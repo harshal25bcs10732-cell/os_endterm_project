@@ -1,4 +1,5 @@
 import java.io.File;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Scanner;
@@ -21,6 +22,55 @@ public class Main {
         return null;
     }
 
+    /**
+     * Splits a command line into tokens, honoring single-quote semantics:
+     * - Whitespace outside quotes separates tokens (consecutive whitespace collapses).
+     * - Inside single quotes, every character (including whitespace) is literal.
+     * - Adjacent quoted/unquoted segments with no whitespace between them
+     *   concatenate into a single token (handled naturally by only flushing
+     *   the current token on whitespace, not after each quoted segment).
+     */
+    private static List<String> tokenize(String input) {
+        List<String> tokens = new ArrayList<>();
+        StringBuilder current = new StringBuilder();
+        boolean inToken = false;
+        int i = 0;
+        int n = input.length();
+
+        while (i < n) {
+            char c = input.charAt(i);
+
+            if (Character.isWhitespace(c)) {
+                if (inToken) {
+                    tokens.add(current.toString());
+                    current = new StringBuilder();
+                    inToken = false;
+                }
+                i++;
+            } else if (c == '\'') {
+                inToken = true;
+                i++; // skip opening quote
+                while (i < n && input.charAt(i) != '\'') {
+                    current.append(input.charAt(i));
+                    i++;
+                }
+                i++; // skip closing quote
+            } else {
+                inToken = true;
+                while (i < n && !Character.isWhitespace(input.charAt(i)) && input.charAt(i) != '\'') {
+                    current.append(input.charAt(i));
+                    i++;
+                }
+            }
+        }
+
+        if (inToken) {
+            tokens.add(current.toString());
+        }
+
+        return tokens;
+    }
+
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
         String currentDir = System.getProperty("user.dir");
@@ -39,8 +89,11 @@ public class Main {
                 continue;
             }
 
-            String trimmed = input.trim();
-            String[] parts = trimmed.split("\\s+");
+            List<String> tokenList = tokenize(input);
+            if (tokenList.isEmpty()) {
+                continue;
+            }
+            String[] parts = tokenList.toArray(new String[0]);
             String command = parts[0];
 
             if (command.equals("exit")) {
