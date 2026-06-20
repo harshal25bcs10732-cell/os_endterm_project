@@ -23,12 +23,15 @@ public class Main {
     }
 
     /**
-     * Splits a command line into tokens, honoring quote semantics:
+     * Splits a command line into tokens, honoring quote and escape semantics:
      * - Whitespace outside quotes separates tokens (consecutive whitespace collapses).
      * - Inside single quotes, every character (including whitespace) is literal.
      * - Inside double quotes, every character is currently treated literally too
      *   (later stages will make $ and \ special inside double quotes).
      * - Single quotes have no special meaning inside double quotes, and vice versa.
+     * - Outside quotes, a backslash escapes the very next character: that
+     *   character is taken literally (even if it's a space, quote, or another
+     *   backslash) and the backslash itself is dropped from the output.
      * - Adjacent quoted/unquoted segments with no whitespace between them
      *   concatenate into a single token (handled naturally by only flushing
      *   the current token on whitespace, not after each quoted segment).
@@ -68,10 +71,21 @@ public class Main {
                 i++; // skip closing quote
             } else {
                 inToken = true;
-                while (i < n && !Character.isWhitespace(input.charAt(i))
-                        && input.charAt(i) != '\'' && input.charAt(i) != '"') {
-                    current.append(input.charAt(i));
-                    i++;
+                while (i < n) {
+                    char ch = input.charAt(i);
+                    if (Character.isWhitespace(ch) || ch == '\'' || ch == '"') {
+                        break;
+                    }
+                    if (ch == '\\') {
+                        i++; // skip the backslash itself
+                        if (i < n) {
+                            current.append(input.charAt(i));
+                            i++;
+                        }
+                    } else {
+                        current.append(ch);
+                        i++;
+                    }
                 }
             }
         }
