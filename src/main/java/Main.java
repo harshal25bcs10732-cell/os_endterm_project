@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Scanner;
 
 public class Main {
-    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd");
+    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd");
 
     private static String findExecutable(String command) {
         String pathEnv = System.getenv("PATH");
@@ -23,6 +23,7 @@ public class Main {
 
     public static void main(String[] args) throws Exception {
         Scanner scanner = new Scanner(System.in);
+        String currentDir = System.getProperty("user.dir");
 
         while (true) {
             System.out.print("$ ");
@@ -85,7 +86,25 @@ public class Main {
             }
 
             if (command.equals("pwd")) {
-                System.out.println(System.getProperty("user.dir"));
+                System.out.println(currentDir);
+                continue;
+            }
+
+            if (command.equals("cd")) {
+                if (parts.length > 1) {
+                    String target = parts[1];
+                    File dir;
+                    if (target.startsWith("/")) {
+                        dir = new File(target);
+                    } else {
+                        dir = new File(currentDir, target);
+                    }
+                    if (dir.isDirectory()) {
+                        currentDir = dir.getCanonicalPath();
+                    } else {
+                        System.out.println("cd: " + target + ": No such file or directory");
+                    }
+                }
                 continue;
             }
 
@@ -94,6 +113,7 @@ public class Main {
             if (fullPath != null) {
                 try {
                     ProcessBuilder pb = new ProcessBuilder(parts);
+                    pb.directory(new File(currentDir));
                     pb.inheritIO();
                     Process process = pb.start();
                     process.waitFor();
