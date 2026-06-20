@@ -7,8 +7,10 @@ import java.util.List;
 import java.util.Scanner;
 
 public class Main {
-    // Added "jobs" to the BUILTINS list
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd", "jobs");
+    
+    // Track background job numbers sequentially
+    private static int jobCounter = 0;
 
     private static String findExecutable(String command) {
         String pathEnv = System.getenv("PATH");
@@ -116,6 +118,17 @@ public class Main {
             }
 
             List<String> tokenList = tokenize(input);
+            if (tokenList.isEmpty()) {
+                continue;
+            }
+
+            // --- DETECT BACKGROUND TOKEN & ---
+            boolean isBackground = false;
+            if (tokenList.get(tokenList.size() - 1).equals("&")) {
+                isBackground = true;
+                tokenList.remove(tokenList.size() - 1); // Extract and omit trailing context ampersand
+            }
+
             if (tokenList.isEmpty()) {
                 continue;
             }
@@ -264,7 +277,6 @@ public class Main {
                 continue;
             }
 
-            // Empty implementation of the jobs builtin
             if (command.equals("jobs")) {
                 closeRedirectedStreams(originalOut, originalErr);
                 continue;
@@ -277,6 +289,7 @@ public class Main {
                     ProcessBuilder pb = new ProcessBuilder(parts);
                     pb.directory(new File(currentDir));
                     
+                    // Route stdout
                     if (stdoutRedirectFile != null) {
                         File file = new File(stdoutRedirectFile);
                         File parent = file.getParentFile();
@@ -291,6 +304,7 @@ public class Main {
                         pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     }
 
+                    // Route stderr
                     if (stderrRedirectFile != null) {
                         File file = new File(stderrRedirectFile);
                         File parent = file.getParentFile();
@@ -306,7 +320,16 @@ public class Main {
                     }
 
                     Process process = pb.start();
-                    process.waitFor();
+                    
+                    if (isBackground) {
+                        jobCounter++;
+                        // Access runtime Process ID via native Java long mechanism
+                        long pid = process.pid();
+                        System.out.println("[" + jobCounter + "] " + pid);
+                    } else {
+                        // Foreground job blocks execution sequentially
+                        process.waitFor();
+                    }
                 } catch (Exception e) {
                     System.err.println(command + ": command not found");
                 }
