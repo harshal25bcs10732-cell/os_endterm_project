@@ -9,7 +9,6 @@ import java.util.Scanner;
 
 public class Main {
     private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd", "cd", "jobs");
-    private static int jobCounter = 0;
     private static final List<Job> activeJobs = new ArrayList<>();
 
     private static class Job {
@@ -28,7 +27,6 @@ public class Main {
         }
     }
 
-    // Phase 1: Only check and update process status flags non-blockingly
     private static void updateJobStatuses() {
         for (Job job : activeJobs) {
             if (job.status.equals("Running") && !job.process.isAlive()) {
@@ -40,7 +38,6 @@ public class Main {
         }
     }
 
-    // Phase 2: Render all jobs sequentially in order, then clear out the "Done" entries
     private static void renderAndReapJobs(boolean onlyPrintDone) {
         int totalJobs = activeJobs.size();
         Iterator<Job> iterator = activeJobs.iterator();
@@ -49,7 +46,6 @@ public class Main {
         while (iterator.hasNext()) {
             Job job = iterator.next();
 
-            // Calculate current relative markers based on total snapshot
             char marker = ' ';
             if (index == totalJobs - 1) {
                 marker = '+';
@@ -59,7 +55,6 @@ public class Main {
 
             boolean isDone = job.status.equals("Done");
 
-            // Automatic reaping before prompt only prints finished tasks
             if (!onlyPrintDone || isDone) {
                 String statusPadded = String.format("%-24s", job.status);
                 System.out.println("[" + job.id + "]" + marker + "  " + statusPadded + job.command);
@@ -168,7 +163,6 @@ public class Main {
             System.setOut(originalOut);
             System.setErr(originalErr);
             
-            // Reaping engine execution point 1: Automatic check before prompt
             updateJobStatuses();
             renderAndReapJobs(true); 
             
@@ -347,10 +341,9 @@ public class Main {
                 continue;
             }
 
-            // --- Reaping engine execution point 2: jobs builtin ---
             if (command.equals("jobs")) {
                 updateJobStatuses();
-                renderAndReapJobs(false); // false prints ALL jobs sequentially
+                renderAndReapJobs(false); 
                 closeRedirectedStreams(originalOut, originalErr);
                 continue;
             }
@@ -393,10 +386,21 @@ public class Main {
                     Process process = pb.start();
                     
                     if (isBackground) {
-                        jobCounter++;
+                        // RECYCLING LOGIC: Determine next Job ID dynamically
+                        int nextJobId = 1;
+                        if (!activeJobs.isEmpty()) {
+                            int highestId = 0;
+                            for (Job job : activeJobs) {
+                                if (job.id > highestId) {
+                                    highestId = job.id;
+                                }
+                            }
+                            nextJobId = highestId + 1;
+                        }
+                        
                         long pid = process.pid();
-                        System.out.println("[" + jobCounter + "] " + pid);
-                        activeJobs.add(new Job(jobCounter, pid, rawCommandString, process));
+                        System.out.println("[" + nextJobId + "] " + pid);
+                        activeJobs.add(new Job(nextJobId, pid, rawCommandString, process));
                     } else {
                         process.waitFor();
                     }
