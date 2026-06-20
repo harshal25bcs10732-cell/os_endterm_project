@@ -26,8 +26,9 @@ public class Main {
      * Splits a command line into tokens, honoring quote and escape semantics:
      * - Whitespace outside quotes separates tokens (consecutive whitespace collapses).
      * - Inside single quotes, every character (including whitespace) is literal.
-     * - Inside double quotes, every character is currently treated literally too
-     *   (later stages will make $ and \ special inside double quotes).
+     * - Inside double quotes, only \" and \\ are recognized escapes (a backslash
+     *   before any other character, e.g. \n or \$, is kept literally as-is;
+     *   \$, \`, and \<newline> escapes are deferred to a later stage).
      * - Single quotes have no special meaning inside double quotes, and vice versa.
      * - Outside quotes, a backslash escapes the very next character: that
      *   character is taken literally (even if it's a space, quote, or another
@@ -65,8 +66,17 @@ public class Main {
                 inToken = true;
                 i++; // skip opening quote
                 while (i < n && input.charAt(i) != '"') {
-                    current.append(input.charAt(i));
-                    i++;
+                    char dc = input.charAt(i);
+                    if (dc == '\\' && i + 1 < n
+                            && (input.charAt(i + 1) == '"' || input.charAt(i + 1) == '\\')) {
+                        // Only \" and \\ are special inside double quotes (for now).
+                        current.append(input.charAt(i + 1));
+                        i += 2;
+                    } else {
+                        // Backslash before any other character is literal here.
+                        current.append(dc);
+                        i++;
+                    }
                 }
                 i++; // skip closing quote
             } else {
