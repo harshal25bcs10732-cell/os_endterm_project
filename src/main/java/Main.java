@@ -96,7 +96,6 @@ public class Main {
         Scanner scanner = new Scanner(System.in);
         String currentDir = System.getProperty("user.dir");
 
-        // Save original streams
         PrintStream originalOut = System.out;
         PrintStream originalErr = System.err;
 
@@ -123,7 +122,8 @@ public class Main {
             // --- REDIRECTION PARSING ---
             String stdoutRedirectFile = null;
             String stderrRedirectFile = null;
-            boolean isAppend = false;
+            boolean isStdoutAppend = false;
+            boolean isStderrAppend = false;
             int redirectIndex = -1;
 
             for (int i = 0; i < tokenList.size(); i++) {
@@ -131,27 +131,35 @@ public class Main {
                 if (token.equals(">") || token.equals("1>")) {
                     if (i + 1 < tokenList.size()) {
                         stdoutRedirectFile = tokenList.get(i + 1);
-                        isAppend = false;
+                        isStdoutAppend = false;
                         redirectIndex = i;
                         break;
                     }
                 } else if (token.equals(">>") || token.equals("1>>")) {
                     if (i + 1 < tokenList.size()) {
                         stdoutRedirectFile = tokenList.get(i + 1);
-                        isAppend = true;
+                        isStdoutAppend = true;
                         redirectIndex = i;
                         break;
                     }
                 } else if (token.equals("2>")) {
                     if (i + 1 < tokenList.size()) {
                         stderrRedirectFile = tokenList.get(i + 1);
+                        isStderrAppend = false;
+                        redirectIndex = i;
+                        break;
+                    }
+                } else if (token.equals("2>>")) {
+                    if (i + 1 < tokenList.size()) {
+                        stderrRedirectFile = tokenList.get(i + 1);
+                        isStderrAppend = true;
                         redirectIndex = i;
                         break;
                     }
                 }
             }
 
-            // Clean syntax elements out from args array
+            // Isolate execution parameters from redirection elements
             List<String> cmdTokens = new ArrayList<>(tokenList);
             if (redirectIndex != -1) {
                 cmdTokens.remove(redirectIndex + 1);
@@ -166,14 +174,13 @@ public class Main {
                 File file = new File(stdoutRedirectFile);
                 File parent = file.getParentFile();
                 if (parent != null) parent.mkdirs();
-                // Pass 'isAppend' boolean to FileOutputStream
-                System.setOut(new PrintStream(new FileOutputStream(file, isAppend)));
+                System.setOut(new PrintStream(new FileOutputStream(file, isStdoutAppend)));
             }
             if (stderrRedirectFile != null && BUILTINS.contains(command)) {
                 File file = new File(stderrRedirectFile);
                 File parent = file.getParentFile();
                 if (parent != null) parent.mkdirs();
-                System.setErr(new PrintStream(file)); // Stderr append isn't required yet, default overwrite
+                System.setErr(new PrintStream(new FileOutputStream(file, isStderrAppend)));
             }
 
             // --- COMMAND ROUTING ---
@@ -270,7 +277,7 @@ public class Main {
                         File parent = file.getParentFile();
                         if (parent != null) parent.mkdirs();
                         
-                        if (isAppend) {
+                        if (isStdoutAppend) {
                             pb.redirectOutput(ProcessBuilder.Redirect.appendTo(file));
                         } else {
                             pb.redirectOutput(file);
@@ -284,7 +291,12 @@ public class Main {
                         File file = new File(stderrRedirectFile);
                         File parent = file.getParentFile();
                         if (parent != null) parent.mkdirs();
-                        pb.redirectError(file);
+                        
+                        if (isStderrAppend) {
+                            pb.redirectError(ProcessBuilder.Redirect.appendTo(file));
+                        } else {
+                            pb.redirectError(file);
+                        }
                     } else {
                         pb.redirectError(ProcessBuilder.Redirect.INHERIT);
                     }
