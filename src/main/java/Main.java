@@ -4,7 +4,7 @@ import java.util.List;
 import java.util.Scanner;
 
 public class Main {
-    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type");
+    private static final List<String> BUILTINS = Arrays.asList("exit", "echo", "type", "pwd");
 
     private static String findExecutable(String command) {
         String pathEnv = System.getenv("PATH");
@@ -81,6 +81,11 @@ public class Main {
                         }
                     }
                 }
+                continue;
+            }
+
+            if (command.equals("pwd")) {
+                System.out.println(System.getProperty("user.dir"));
                 continue;
             }
 
