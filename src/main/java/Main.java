@@ -1,4 +1,5 @@
 import java.io.File;
+import java.io.FileOutputStream;
 import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -100,7 +101,6 @@ public class Main {
         PrintStream originalErr = System.err;
 
         while (true) {
-            // Always reset standard streams at the start of loop iteration
             System.setOut(originalOut);
             System.setErr(originalErr);
             System.out.print("$ ");
@@ -123,6 +123,7 @@ public class Main {
             // --- REDIRECTION PARSING ---
             String stdoutRedirectFile = null;
             String stderrRedirectFile = null;
+            boolean isAppend = false;
             int redirectIndex = -1;
 
             for (int i = 0; i < tokenList.size(); i++) {
@@ -130,6 +131,14 @@ public class Main {
                 if (token.equals(">") || token.equals("1>")) {
                     if (i + 1 < tokenList.size()) {
                         stdoutRedirectFile = tokenList.get(i + 1);
+                        isAppend = false;
+                        redirectIndex = i;
+                        break;
+                    }
+                } else if (token.equals(">>") || token.equals("1>>")) {
+                    if (i + 1 < tokenList.size()) {
+                        stdoutRedirectFile = tokenList.get(i + 1);
+                        isAppend = true;
                         redirectIndex = i;
                         break;
                     }
@@ -142,7 +151,7 @@ public class Main {
                 }
             }
 
-            // Separate execution parameters from redirection syntax
+            // Clean syntax elements out from args array
             List<String> cmdTokens = new ArrayList<>(tokenList);
             if (redirectIndex != -1) {
                 cmdTokens.remove(redirectIndex + 1);
@@ -157,13 +166,14 @@ public class Main {
                 File file = new File(stdoutRedirectFile);
                 File parent = file.getParentFile();
                 if (parent != null) parent.mkdirs();
-                System.setOut(new PrintStream(file));
+                // Pass 'isAppend' boolean to FileOutputStream
+                System.setOut(new PrintStream(new FileOutputStream(file, isAppend)));
             }
             if (stderrRedirectFile != null && BUILTINS.contains(command)) {
                 File file = new File(stderrRedirectFile);
                 File parent = file.getParentFile();
                 if (parent != null) parent.mkdirs();
-                System.setErr(new PrintStream(file));
+                System.setErr(new PrintStream(file)); // Stderr append isn't required yet, default overwrite
             }
 
             // --- COMMAND ROUTING ---
@@ -240,7 +250,6 @@ public class Main {
                     if (dir.isDirectory()) {
                         currentDir = dir.getCanonicalPath();
                     } else {
-                        // Structural Error sent via System.err for redirection containment
                         System.err.println("cd: " + parts[1] + ": No such file or directory");
                     }
                 }
@@ -255,17 +264,22 @@ public class Main {
                     ProcessBuilder pb = new ProcessBuilder(parts);
                     pb.directory(new File(currentDir));
                     
-                    // Handle output routing for child processes
+                    // Route stdout
                     if (stdoutRedirectFile != null) {
                         File file = new File(stdoutRedirectFile);
                         File parent = file.getParentFile();
                         if (parent != null) parent.mkdirs();
-                        pb.redirectOutput(file);
+                        
+                        if (isAppend) {
+                            pb.redirectOutput(ProcessBuilder.Redirect.appendTo(file));
+                        } else {
+                            pb.redirectOutput(file);
+                        }
                     } else {
                         pb.redirectOutput(ProcessBuilder.Redirect.INHERIT);
                     }
 
-                    // Handle error routing for child processes
+                    // Route stderr
                     if (stderrRedirectFile != null) {
                         File file = new File(stderrRedirectFile);
                         File parent = file.getParentFile();
@@ -284,7 +298,6 @@ public class Main {
                 continue;
             }
 
-            // Treat command as invalid
             System.err.println(command + ": command not found");
             closeRedirectedStreams(originalOut, originalErr);
         }
